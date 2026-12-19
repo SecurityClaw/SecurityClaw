@@ -401,3 +401,132 @@ class TestAPIKeyConfiguration:
         assert "ip" in result
         assert "queries" in result
         assert "combined_risk" in result
+
+
+class TestNetapiReputation:
+    """NetAPI compromised-check: keyless, opt-in."""
+
+    @staticmethod
+    def _response(payload):
+        resp = Mock()
+        resp.json.return_value = payload
+        resp.raise_for_status = Mock()
+        return resp
+
+    @patch("skills.threat_analyst.reputation_intel.NETAPI_ENABLED", "")
+    @patch("skills.threat_analyst.reputation_intel._query_netapi")
+    def test_netapi_skipped_unless_enabled(self, mock_query):
+        from skills.threat_analyst.reputation_intel import get_domain_reputation, get_ip_reputation
+
+        with patch.dict("os.environ", {"NETAPI_REPUTATION": ""}):
+            ip_result = get_ip_reputation("1.2.3.4")
+            domain_result = get_domain_reputation("example.com")
+
+        for result in (ip_result, domain_result):
+            assert "netapi" not in result
+            assert "netapi" not in result["queries"]
+        mock_query.assert_not_called()
+
+    @patch("skills.threat_analyst.reputation_intel.NETAPI_ENABLED", "true")
+    @patch("skills.threat_analyst.reputation_intel.requests.get")
+    def test_netapi_ip_listed(self, mock_get):
+        from skills.threat_analyst.reputation_intel import get_ip_reputation
+
+        mock_get.return_value = self._response({
+            "value": "1.2.3.4",
+            "type": "ip",
+            "listed_now": True,
+            "listed_ever": True,
+            "first_seen": "2026-12-19",
+            "last_seen": "2026-12-19 15:54:54 UTC",
+            "block_reason": "NetAPI network sensors: service exploit",
+            "threat_type": None,
+        })
+
+        result = get_ip_reputation("1.2.3.4")
+
+        assert mock_get.call_args.args[0] == "https://netapi.com/api-json/"
+        assert mock_get.call_args.kwargs["params"] == {
+            "method": "compromised-check",
+            "value": "1.2.3.4",
+        }
+        assert result["netapi"]["listed_now"] is True
+        assert result["netapi"]["block_reason"] == "NetAPI network sensors: service exploit"
+        assert "netapi" in result["queries"]
+        # One listed source = 40 points = MEDIUM, like a single AlienVault "malicious"
+        assert result["combined_risk"] == "MEDIUM"
+
+    @patch("skills.threat_analyst.reputation_intel.NETAPI_ENABLED", "1")
+    @patch("skills.threat_analyst.reputation_intel.requests.get")
+    def test_netapi_domain_not_listed(self, mock_get):
+        from skills.threat_analyst.reputation_intel import get_domain_reputation
+
+        mock_get.return_value = self._response({
+            "value": "example.com",
+            "type": "domain",
+            "listed_now": False,
+            "listed_ever": False,
+            "first_seen": None,
+            "last_seen": None,
+            "block_reason": None,
+            "threat_type": None,
+        })
+
+        result = get_domain_reputation("example.com")
+
+        assert result["netapi"]["listed_now"] is False
+        assert "netapi" in result["queries"]
+        assert result["combined_risk"] == "LOW"
+
+    @patch("skills.threat_analyst.reputation_intel.NETAPI_ENABLED", "true")
+    @patch("skills.threat_analyst.reputation_intel.requests.get")
+    def test_netapi_timeout_is_graceful(self, mock_get):
+        from skills.threat_analyst.reputation_intel import get_ip_reputation
+
+        mock_get.side_effect = requests.exceptions.Timeout("slow")
+
+        result = get_ip_reputation("1.2.3.4")
+
+        assert "netapi" not in result
+        assert result["queries"] == []
+
+    @patch("skills.threat_analyst.reputation_intel.NETAPI_ENABLED", "true")
+    @patch("skills.threat_analyst.reputation_intel.requests.get")
+    def test_netapi_unexpected_payload_ignored(self, mock_get):
+        from skills.threat_analyst.reputation_intel import get_ip_reputation
+
+        mock_get.return_value = self._response({"error": "bad request"})
+
+        result = get_ip_reputation("1.2.3.4")
+
+        assert "netapi" not in result
+
+    def test_netapi_listed_adds_to_other_sources(self):
+        from skills.threat_analyst.reputation_intel import _calculate_combined_risk
+
+        intel = {
+            "abuseipdb": {"abuse_score": 85},  # 40 points
+            "netapi": {"listed_now": True},  # 40 points
+        }
+        assert _calculate_combined_risk(intel) == "HIGH"
+
+    def test_enrichment_text_names_netapi(self):
+        from skills.threat_analyst.logic import _enrich_with_reputation
+
+        with patch("skills.threat_analyst.reputation_intel.get_ip_reputation") as mock_get_ip:
+            mock_get_ip.return_value = {
+                "ip": "1.2.3.4",
+                "netapi": {
+                    "listed_now": True,
+                    "listed_ever": True,
+                    "last_seen": "2026-12-19 15:54:54 UTC",
+                    "block_reason": "NetAPI network sensors: service exploit",
+                },
+                "combined_risk": "MEDIUM",
+                "queries": ["netapi"],
+            }
+            text, apis = _enrich_with_reputation("Traffic from 1.2.3.4 on port 22")
+
+        assert apis == ["netapi"]
+        assert "NetAPI: listed now" in text
+        assert "service exploit" in text

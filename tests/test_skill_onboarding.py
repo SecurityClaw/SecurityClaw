@@ -105,6 +105,7 @@ class TestSkillRequirementDiscovery:
             "VIRUSTOTAL_API_KEY": "test",
             "TALOS_CLIENT_ID": "test",
             "TALOS_CLIENT_SECRET": "test",
+            "NETAPI_REPUTATION": "true",
         }
         with patch.dict(os.environ, env, clear=True):
             with patch("core.skill_onboarding.load_dotenv"):

@@ -179,13 +179,14 @@ If you configure external threat intelligence integrations, IP addresses and dom
 - **AlienVault OTX** (`ALIENVAULT_API_KEY`) — Threat intelligence pulses
 - **VirusTotal** (`VIRUSTOTAL_API_KEY`) — Multi-engine malware detection
 - **Cisco Talos** (`TALOS_CLIENT_ID`, `TALOS_CLIENT_SECRET`) — Reputation and threat data
+- **NetAPI** (`NETAPI_REPUTATION=true`, no API key) — Compromised IP and domain feed lookup
 
 **Before enabling**:
 1. Review each vendor's **privacy policy** and **data retention policy**
 2. Ensure your organization's **data governance approves** sending IPs/domains to external services
 3. Understand the **API costs** (some charge per query)
 
-**To disable**: Simply do not set the corresponding environment variable in `.env`. Skills check for env var presence before making external calls.
+**To disable**: Simply do not set the corresponding environment variable in `.env` (for NetAPI, leave `NETAPI_REPUTATION` unset). Skills check for env var presence before making external calls.
 
 ---
 

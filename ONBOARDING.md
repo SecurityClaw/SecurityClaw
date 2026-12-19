@@ -243,6 +243,7 @@ ALIENVAULT_API_KEY        — Threat intelligence pulses
 VIRUSTOTAL_API_KEY        — Malware detection
 TALOS_CLIENT_ID           — Cisco enterprise intelligence
 TALOS_CLIENT_SECRET       — Cisco enterprise intelligence
+NETAPI_REPUTATION         — set to true for the keyless NetAPI compromised-feed check
 ```
 
 **geoip_lookup** (choose one provider):
