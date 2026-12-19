@@ -6,6 +6,7 @@ Fetches reputation intelligence for IPs and domains from public APIs:
 - Talos: IP intelligence
 - AlienVault OTX: Domain/IP threat data
 - VirusTotal: File/URL/IP/Domain intelligence
+- NetAPI: IP/domain compromised-feed lookup (no API key, opt-in with NETAPI_REPUTATION)
 - MITRE ATT&CK: Vulnerability and technique data
 
 Gracefully handles missing API keys and network failures.
@@ -35,6 +36,11 @@ VIRUSTOTAL_KEY = os.getenv("VIRUSTOTAL_API_KEY", "")
 OTX_ENTITY_PATHS = {"ip": "IPv4", "domain": "domain"}
 VIRUSTOTAL_ENTITY_PATHS = {"ip": "ip_addresses", "domain": "domains"}
 
+NETAPI_URL = "https://netapi.com/api-json/"
+# NetAPI needs no key. It is off by default because every lookup sends the
+# IP or domain to an external service: set NETAPI_REPUTATION=true to enable.
+NETAPI_ENABLED = os.getenv("NETAPI_REPUTATION", "")
+
 TALOS_URL = "https://api.amp.cisco.com/v1"
 TALOS_KEY = os.getenv("TALOS_CLIENT_ID", "")
 TALOS_SECRET = os.getenv("TALOS_CLIENT_SECRET", "")
@@ -50,6 +56,12 @@ def _runtime_key(environment_name: str, configured_value: str) -> str:
     return configured_value or os.getenv(environment_name, "")
 
 
+def _netapi_enabled() -> bool:
+    """NetAPI lookups are keyless, so an explicit opt-in flag turns them on."""
+    value = _runtime_key("NETAPI_REPUTATION", NETAPI_ENABLED)
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def get_ip_reputation(ip: str) -> dict:
     """
     Fetch reputation scores for an IP from multiple sources.
@@ -61,6 +73,7 @@ def get_ip_reputation(ip: str) -> dict:
         "alienvault": {"pulses": 2, "reputation": "malicious", "tags": ["botnet", "c2"]},
         "talos": {"reputation": -50, "categories": ["spam", "malware"]},
         "virustotal": {"malicious": 5, "undetected": 60, "suspicious": 2},
+        "netapi": {"listed_now": true, "listed_ever": true, "block_reason": "..."},
         "combined_risk": "HIGH"  # HIGH/MEDIUM/LOW based on multiple sources
     }
     """
@@ -115,6 +128,16 @@ def get_ip_reputation(ip: str) -> dict:
         except Exception as e:
             logger.debug(f"[reputation_intel] VirusTotal query failed for {ip}: {e}")
 
+    # Try NetAPI compromised feed (no key, opt-in)
+    if _netapi_enabled():
+        try:
+            netapi_data = _query_netapi(ip)
+            if netapi_data:
+                result["netapi"] = netapi_data
+                result["queries"].append("netapi")
+        except Exception as e:
+            logger.debug(f"[reputation_intel] NetAPI query failed for {ip}: {e}")
+
     # Calculate combined risk
     result["combined_risk"] = _calculate_combined_risk(result)
 
@@ -157,6 +180,16 @@ def get_domain_reputation(domain: str) -> dict:
                 result["queries"].append("virustotal")
         except Exception as e:
             logger.debug(f"[reputation_intel] VirusTotal query failed for {domain}: {e}")
+
+    # Try NetAPI compromised feed (no key, opt-in)
+    if _netapi_enabled():
+        try:
+            netapi_data = _query_netapi(domain)
+            if netapi_data:
+                result["netapi"] = netapi_data
+                result["queries"].append("netapi")
+        except Exception as e:
+            logger.debug(f"[reputation_intel] NetAPI query failed for {domain}: {e}")
 
     # Calculate combined risk
     result["combined_risk"] = _calculate_combined_risk(result)
@@ -271,6 +304,32 @@ def _query_alienvault(entity: str, entity_type: str) -> dict:
         return {}
 
 
+def _query_netapi(entity: str) -> dict:
+    """Query the keyless NetAPI compromised-check lookup for an IP or domain."""
+    try:
+        resp = requests.get(
+            NETAPI_URL,
+            params={"method": "compromised-check", "value": entity},
+            timeout=REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if not isinstance(data, dict) or "listed_now" not in data:
+            return {}
+
+        return {
+            "listed_now": bool(data.get("listed_now")),
+            "listed_ever": bool(data.get("listed_ever")),
+            "first_seen": data.get("first_seen"),
+            "last_seen": data.get("last_seen"),
+            "block_reason": data.get("block_reason"),
+            "threat_type": data.get("threat_type"),
+        }
+    except Exception as e:
+        logger.debug(f"[reputation_intel] NetAPI error: {e}")
+        return {}
+
+
 def _query_talos(ip: str) -> dict:
     """Query Cisco Talos API for IP reputation."""
     if not _runtime_key("TALOS_CLIENT_ID", TALOS_KEY) or not _runtime_key("TALOS_CLIENT_SECRET", TALOS_SECRET):
@@ -376,6 +435,11 @@ def _calculate_combined_risk(intel_result: dict) -> str:
             elif detection_ratio > 0.2:
                 risk_score += 20
     
+    # NetAPI compromised feed: listed within the last 48 hours (IP) / current list (domain)
+    if "netapi" in intel_result:
+        if intel_result["netapi"].get("listed_now"):
+            risk_score += 40
+
     # Determine risk level
     if risk_score >= 60:
         return "HIGH"

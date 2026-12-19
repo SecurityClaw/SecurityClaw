@@ -43,6 +43,11 @@ You may receive reputation data from these sources:
 - `reputation`: Numeric score (negative = dangerous)
 - `categories`: Spam, malware, botnet, etc.
 
+**NetAPI (compromised feed):**
+- `listed_now`: true when the IP attacked NetAPI honeypot sensors in the last 48 hours, or the domain is on the current compromised-domain list
+- `listed_ever`, `first_seen`, `last_seen`: earlier listings
+- `block_reason`, `threat_type`: why it is listed
+
 ## Reasoning Process (Chain of Thought)
 1. **Check Reputation First**: If any reputation source says HIGH risk (AbuseIPDB >70%, AlienVault malicious, VirusTotal >50%), lean toward TRUE_THREAT.
 2. **Compare Against Baseline**: Does the anomaly's behavior match normal baseline patterns?

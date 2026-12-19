@@ -314,6 +314,16 @@ def _parse_json(text: str) -> Optional[dict]:
     return None
 
 
+def _netapi_line(netapi: dict) -> str:
+    """One reputation line for the NetAPI compromised-feed result."""
+    if netapi.get("listed_now"):
+        reason = netapi.get("block_reason") or "no reason given"
+        return f"    - NetAPI: listed now in the compromised feed ({reason}, last seen {netapi.get('last_seen')})"
+    if netapi.get("listed_ever"):
+        return f"    - NetAPI: not listed now, listed before (last seen {netapi.get('last_seen')})"
+    return "    - NetAPI: not in the compromised feed"
+
+
 def _enrich_with_reputation(finding_desc: str, conversation_history: list[dict] = None) -> tuple[str, list[str]]:
     """
     Extract IPs and domains from finding (and conversation history),
@@ -388,6 +398,9 @@ def _enrich_with_reputation(finding_desc: str, conversation_history: list[dict] 
                     malicious = intel["virustotal"].get("malicious", 0)
                     if malicious > 0:
                         reputation_lines.append(f"    - VirusTotal: {malicious} vendors flagged as malicious")
+
+                if "netapi" in intel:
+                    reputation_lines.append(_netapi_line(intel["netapi"]))
         except Exception as e:
             logger.debug(f"[{SKILL_NAME}] Reputation lookup failed for IP {ip}: {e}")
 
@@ -412,6 +425,9 @@ def _enrich_with_reputation(finding_desc: str, conversation_history: list[dict] 
                     malicious = intel["virustotal"].get("malicious", 0)
                     if malicious > 0:
                         reputation_lines.append(f"    - VirusTotal: {malicious} vendors flagged as malicious")
+
+                if "netapi" in intel:
+                    reputation_lines.append(_netapi_line(intel["netapi"]))
         except Exception as e:
             logger.debug(f"[{SKILL_NAME}] Reputation lookup failed for domain {domain}: {e}")
 

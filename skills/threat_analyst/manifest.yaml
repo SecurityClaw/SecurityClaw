@@ -121,3 +121,9 @@ required_env_vars:
     env_key: TALOS_CLIENT_SECRET
     optional: true
     is_secret: true
+
+  - name: NETAPI_REPUTATION
+    description: "Set to true to check IPs and domains against the NetAPI compromised feed (optional, no API key needed)"
+    env_key: NETAPI_REPUTATION
+    optional: true
+    is_secret: false
